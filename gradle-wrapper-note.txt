@@ -1,0 +1,1 @@
+Gradle wrapper distribution configured for Gradle 8.11.1. Android Studio can generate wrapper scripts/jar when importing the project if they are absent.
