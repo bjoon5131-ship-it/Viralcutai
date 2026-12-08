@@ -1,0 +1,216 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#100d1d">
+<title>ViralCut AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#100d1d;color:#f5f1ff;font:15px system-ui}
+.wrap{max-width:900px;margin:auto;padding:22px 14px}
+h1{font-size:34px}
+.grad{color:#c5aaff}
+.card{background:#1b172b;border:1px solid #39304f;border-radius:17px;padding:16px;margin:12px 0}
+button{border:0;border-radius:10px;padding:12px;background:#a78bfa;font-weight:bold;margin-top:10px}
+input,textarea{width:100%;background:#100e1b;color:white;border:1px solid #493d60;border-radius:9px;padding:10px}
+label{display:block;margin:12px 0 5px}
+video{width:100%;margin-top:12px}
+.status,.muted{color:#aaa2bd;font-size:13px}
+.result{white-space:pre-wrap;background:#100e1b;padding:12px;border-radius:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:680px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<h1>✂ ViralCut <span class="grad">AI</span></h1>
+<p class="muted">AI-powered Shorts Studio</p>
+
+<div class="grid">
+<section>
+<div class="card">
+<h3>1. Upload Video</h3>
+<input id="file" type="file" accept="video/*">
+<video id="video" controls playsinline></video>
+<div id="fileInfo" class="status">No video selected.</div>
+</div>
+
+<div class="card">
+<h3>2. Select Clip</h3>
+<label>Start (seconds)</label>
+<input id="start" type="number" value="0" min="0">
+<label>End (seconds)</label>
+<input id="end" type="number" value="30" min="1">
+<button id="preview">Preview Clip</button>
+<button id="export">Export Video (WebM)</button>
+<div id="exportStatus" class="status"></div>
+</div>
+</section>
+
+<section>
+<div class="card">
+<h3>3. Gemini AI Analysis</h3>
+<label>Gemini API Key</label>
+<input id="key" type="password" placeholder="Paste API key">
+<button id="analyze">Analyze Video</button>
+<div id="aiStatus" class="status">Choose video and add API key.</div>
+</div>
+
+<div class="card">
+<h3>4. Results & Voiceover</h3>
+<div id="result" class="result">Your results will appear here.</div>
+<label>Voiceover Script</label>
+<textarea id="script" rows="5"></textarea>
+<button id="speak">Listen</button>
+<button id="copy">Copy Script</button>
+</div>
+</section>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let file=null;
+
+$("file").onchange=()=>{
+file=$("file").files[0];
+if(!file)return;
+$("video").src=URL.createObjectURL(file);
+$("fileInfo").textContent=file.name;
+$("video").onloadedmetadata=()=>{
+$("end").value=Math.min(30,$("video").duration);
+};
+$("aiStatus").textContent=file.size>18*1048576?
+"File exceeds 18 MB AI limit.":"Video ready.";
+};
+
+$("preview").onclick=()=>{
+if(!file)return alert("Choose a video first.");
+$("video").currentTime=Number($("start").value)||0;
+$("video").play();
+};
+
+$("analyze").onclick=async()=>{
+if(!file)return alert("Choose a video first.");
+let key=$("key").value.trim();
+if(!key)return alert("Enter Gemini API key.");
+if(file.size>18*1048576)return alert("Video must be under 18 MB.");
+
+$("analyze").disabled=true;
+$("aiStatus").textContent="Analyzing video...";
+
+try{
+let b64=await new Promise((resolve,reject)=>{
+let r=new FileReader();
+r.onload=()=>resolve(r.result.split(",")[1]);
+r.onerror=reject;
+r.readAsDataURL(file);
+});
+
+let prompt="Analyze this video for a YouTube Short. Return JSON only with start_seconds, end_seconds, hook, voiceover_script, why_it_works. Choose an engaging moment. Write a natural American English voiceover. Do not invent events.";
+
+let res=await fetch(
+"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="+encodeURIComponent(key),
+{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+contents:[{parts:[
+{text:prompt},
+{inline_data:{mime_type:file.type||"video/mp4",data:b64}}
+]}],
+generationConfig:{responseMimeType:"application/json"}
+})
+});
+
+let d=await res.json();
+if(!res.ok)throw Error(d.error?.message||"Gemini request failed");
+
+let raw=d.candidates[0].content.parts.map(p=>p.text||"").join("").replace(/```json|```/g,"").trim();
+let o=JSON.parse(raw);
+let dur=$("video").duration;
+let s=Math.max(0,Math.min(dur-1,+o.start_seconds||0));
+let e=Math.max(s+1,Math.min(dur,+o.end_seconds||Math.min(dur,30)));
+
+$("start").value=s.toFixed(1);
+$("end").value=e.toFixed(1);
+$("script").value=o.voiceover_script||"";
+$("result").textContent=
+"HOOK: "+(o.hook||"")+
+"\n\nBEST MOMENT: "+s.toFixed(1)+"s - "+e.toFixed(1)+"s"+
+"\n\nWHY IT WORKS: "+(o.why_it_works||"");
+
+$("aiStatus").textContent="Analysis complete!";
+}catch(e){
+$("aiStatus").textContent="Error: "+e.message;
+}finally{
+$("analyze").disabled=false;
+}
+};
+
+$("speak").onclick=()=>{
+let t=$("script").value.trim();
+if(!t)return alert("Enter a script first.");
+let u=new SpeechSynthesisUtterance(t);
+u.lang="en-US";
+speechSynthesis.cancel();
+speechSynthesis.speak(u);
+};
+
+$("copy").onclick=async()=>{
+try{
+await navigator.clipboard.writeText($("script").value);
+$("aiStatus").textContent="Script copied!";
+}catch(e){
+$("script").select();
+document.execCommand("copy");
+}
+};
+
+$("export").onclick=async()=>{
+if(!file)return alert("Choose a video first.");
+let v=$("video");
+let s=Math.max(0,+$("start").value||0);
+let e=Math.min(v.duration,+$("end").value||v.duration);
+if(e<=s)return alert("End must be after start.");
+
+let stream=v.captureStream?.()||v.mozCaptureStream?.();
+if(!stream||!window.MediaRecorder)return alert("Use Chrome browser.");
+
+let chunks=[];
+let mime="video/webm";
+let rec=new MediaRecorder(stream,{mimeType:mime});
+
+rec.ondataavailable=x=>{if(x.data.size)chunks.push(x.data)};
+rec.onstop=()=>{
+let blob=new Blob(chunks,{type:mime});
+let a=document.createElement("a");
+let u=URL.createObjectURL(blob);
+a.href=u;
+a.download="ViralCut-Short.webm";
+a.click();
+setTimeout(()=>URL.revokeObjectURL(u),3000);
+$("exportStatus").textContent="Export complete!";
+v.pause();
+};
+
+$("exportStatus").textContent="Exporting... keep tab open.";
+v.pause();
+v.currentTime=s;
+await new Promise(r=>v.onseeked=r);
+rec.start();
+v.play();
+
+let check=()=>{
+if(v.currentTime>=e&&rec.state!=="inactive"){
+rec.stop();
+v.removeEventListener("timeupdate",check);
+}
+};
+v.addEventListener("timeupdate",check);
+};
+</script>
+</body>
+</html>
