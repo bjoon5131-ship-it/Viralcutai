@@ -112,7 +112,7 @@ r.readAsDataURL(file);
 let prompt="Analyze this video for a YouTube Short. Return JSON only with start_seconds, end_seconds, hook, voiceover_script, why_it_works. Choose an engaging moment. Write a natural American English voiceover. Do not invent events.";
 
 let res=await fetch(
-"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="+encodeURIComponent(key),
+"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key="+encodeURIComponent(key),
 {
 method:"POST",
 headers:{"Content-Type":"application/json"},
