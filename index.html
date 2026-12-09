@@ -13,10 +13,11 @@ body{margin:0;background:#100d1d;color:#f5f1ff;font:15px system-ui}
 h1{font-size:34px}
 .grad{color:#c5aaff}
 .card{background:#1b172b;border:1px solid #39304f;border-radius:17px;padding:16px;margin:12px 0}
-button{border:0;border-radius:10px;padding:12px;background:#a78bfa;font-weight:bold;margin-top:10px}
+button{border:0;border-radius:10px;padding:12px;background:#a78bfa;font-weight:bold;margin:5px 4px 5px 0}
+button:disabled{opacity:.5}
 input,textarea{width:100%;background:#100e1b;color:white;border:1px solid #493d60;border-radius:9px;padding:10px}
 label{display:block;margin:12px 0 5px}
-video{width:100%;margin-top:12px}
+video{width:100%;margin-top:12px;background:#080710;border-radius:10px}
 .status,.muted{color:#aaa2bd;font-size:13px}
 .result{white-space:pre-wrap;background:#100e1b;padding:12px;border-radius:10px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -38,14 +39,15 @@ video{width:100%;margin-top:12px}
 </div>
 
 <div class="card">
-<h3>2. Select Clip</h3>
+<h3>2. Select & Cut Clip</h3>
 <label>Start (seconds)</label>
-<input id="start" type="number" value="0" min="0">
+<input id="start" type="number" value="0" min="0" step="0.1">
 <label>End (seconds)</label>
-<input id="end" type="number" value="30" min="1">
-<button id="preview">Preview Clip</button>
-<button id="export">Export Video (WebM)</button>
+<input id="end" type="number" value="30" min="1" step="0.1">
+<button id="preview">Preview Selected Clip</button>
+<button id="export">Export Selected Clip</button>
 <div id="exportStatus" class="status"></div>
+<p class="muted">AI analysis ke baad selected clip ke timestamps automatically fill ho jayenge. Export ke waqt tab khula rakhein.</p>
 </div>
 </section>
 
@@ -73,27 +75,42 @@ video{width:100%;margin-top:12px}
 <script>
 const $=id=>document.getElementById(id);
 let file=null;
+let exporting=false;
 
 $("file").onchange=()=>{
 file=$("file").files[0];
 if(!file)return;
+
 $("video").src=URL.createObjectURL(file);
 $("fileInfo").textContent=file.name;
+
 $("video").onloadedmetadata=()=>{
-$("end").value=Math.min(30,$("video").duration);
-};
+$("end").value=Math.min(30,$("video").duration).toFixed(1);
 $("aiStatus").textContent=file.size>18*1048576?
 "File exceeds 18 MB AI limit.":"Video ready.";
 };
+};
 
-$("preview").onclick=()=>{
+$("preview").onclick=async()=>{
 if(!file)return alert("Choose a video first.");
-$("video").currentTime=Number($("start").value)||0;
-$("video").play();
+
+let v=$("video");
+let s=Math.max(0,Number($("start").value)||0);
+let e=Number($("end").value);
+
+if(!Number.isFinite(e)||e<=s||e>v.duration)
+return alert("Please enter a valid start and end time.");
+
+v.pause();
+v.currentTime=s;
+v.onseeked=()=>{
+v.play().catch(()=>{});
+};
 };
 
 $("analyze").onclick=async()=>{
 if(!file)return alert("Choose a video first.");
+
 let key=$("key").value.trim();
 if(!key)return alert("Enter Gemini API key.");
 if(file.size>18*1048576)return alert("Video must be under 18 MB.");
@@ -128,21 +145,24 @@ generationConfig:{responseMimeType:"application/json"}
 let d=await res.json();
 if(!res.ok)throw Error(d.error?.message||"Gemini request failed");
 
-let raw=d.candidates[0].content.parts.map(p=>p.text||"").join("").replace(/```json|```/g,"").trim();
+let raw=d.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("").replace(/```json|```/g,"").trim();
+if(!raw)throw Error("AI returned an empty response.");
+
 let o=JSON.parse(raw);
 let dur=$("video").duration;
-let s=Math.max(0,Math.min(dur-1,+o.start_seconds||0));
-let e=Math.max(s+1,Math.min(dur,+o.end_seconds||Math.min(dur,30)));
+let s=Math.max(0,Math.min(dur-0.1,Number(o.start_seconds)||0));
+let e=Math.max(s+0.1,Math.min(dur,Number(o.end_seconds)||Math.min(dur,30)));
 
 $("start").value=s.toFixed(1);
 $("end").value=e.toFixed(1);
 $("script").value=o.voiceover_script||"";
+
 $("result").textContent=
 "HOOK: "+(o.hook||"")+
 "\n\nBEST MOMENT: "+s.toFixed(1)+"s - "+e.toFixed(1)+"s"+
 "\n\nWHY IT WORKS: "+(o.why_it_works||"");
 
-$("aiStatus").textContent="Analysis complete!";
+$("aiStatus").textContent="Analysis complete! Selected clip is ready to export.";
 }catch(e){
 $("aiStatus").textContent="Error: "+e.message;
 }finally{
@@ -153,6 +173,7 @@ $("analyze").disabled=false;
 $("speak").onclick=()=>{
 let t=$("script").value.trim();
 if(!t)return alert("Enter a script first.");
+
 let u=new SpeechSynthesisUtterance(t);
 u.lang="en-US";
 speechSynthesis.cancel();
@@ -166,50 +187,119 @@ $("aiStatus").textContent="Script copied!";
 }catch(e){
 $("script").select();
 document.execCommand("copy");
+$("aiStatus").textContent="Script copied!";
 }
 };
 
 $("export").onclick=async()=>{
 if(!file)return alert("Choose a video first.");
+if(exporting)return;
+
 let v=$("video");
-let s=Math.max(0,+$("start").value||0);
-let e=Math.min(v.duration,+$("end").value||v.duration);
-if(e<=s)return alert("End must be after start.");
+let s=Math.max(0,Number($("start").value)||0);
+let e=Number($("end").value);
+
+if(!Number.isFinite(e)||e<=s||e>v.duration)
+return alert("Please enter valid clip times.");
 
 let stream=v.captureStream?.()||v.mozCaptureStream?.();
-if(!stream||!window.MediaRecorder)return alert("Use Chrome browser.");
+if(!stream||!window.MediaRecorder)
+return alert("Please use Chrome browser.");
+
+let mime="video/webm";
+if(MediaRecorder.isTypeSupported("video/webm;codecs=vp9"))
+mime="video/webm;codecs=vp9";
+else if(MediaRecorder.isTypeSupported("video/webm;codecs=vp8"))
+mime="video/webm;codecs=vp8";
+else if(!MediaRecorder.isTypeSupported(mime))
+return alert("WebM recording is not supported in this browser.");
 
 let chunks=[];
-let mime="video/webm";
-let rec=new MediaRecorder(stream,{mimeType:mime});
+let rec;
 
-rec.ondataavailable=x=>{if(x.data.size)chunks.push(x.data)};
-rec.onstop=()=>{
-let blob=new Blob(chunks,{type:mime});
-let a=document.createElement("a");
-let u=URL.createObjectURL(blob);
-a.href=u;
-a.download="ViralCut-Short.webm";
-a.click();
-setTimeout(()=>URL.revokeObjectURL(u),3000);
-$("exportStatus").textContent="Export complete!";
-v.pause();
-};
-
-$("exportStatus").textContent="Exporting... keep tab open.";
-v.pause();
-v.currentTime=s;
-await new Promise(r=>v.onseeked=r);
-rec.start();
-v.play();
-
-let check=()=>{
-if(v.currentTime>=e&&rec.state!=="inactive"){
-rec.stop();
-v.removeEventListener("timeupdate",check);
+try{
+rec=new MediaRecorder(stream,{mimeType:mime});
+}catch(err){
+return alert("Could not start video export: "+err.message);
 }
+
+exporting=true;
+$("export").disabled=true;
+$("exportStatus").textContent="Preparing clip...";
+
+let finished=false;
+
+const finish=()=>{
+if(finished)return;
+finished=true;
+
+if(rec.state!=="inactive")rec.stop();
 };
-v.addEventListener("timeupdate",check);
+
+rec.ondataavailable=x=>{
+if(x.data&&x.data.size)chunks.push(x.data);
+};
+
+rec.onerror=()=>{
+$("exportStatus").textContent="Export failed. Please try again.";
+exporting=false;
+$("export").disabled=false;
+v.pause();
+};
+
+rec.onstop=()=>{
+v.pause();
+
+if(chunks.length){
+let blob=new Blob(chunks,{type:"video/webm"});
+let url=URL.createObjectURL(blob);
+let a=document.createElement("a");
+
+a.href=url;
+a.download="ViralCut-Short.webm";
+document.body.appendChild(a);
+a.click();
+a.remove();
+
+setTimeout(()=>URL.revokeObjectURL(url),10000);
+$("exportStatus").textContent="Export complete! Your clip has been downloaded.";
+}else{
+$("exportStatus").textContent="No video data recorded. Please try again.";
+}
+
+exporting=false;
+$("export").disabled=false;
+};
+
+try{
+v.pause();
+
+await new Promise((resolve,reject)=>{
+v.onseeked=resolve;
+v.onerror=reject;
+v.currentTime=s;
+});
+
+$("exportStatus").textContent="Exporting clip... keep this tab open.";
+
+rec.start(250);
+
+v.ontimeupdate=()=>{
+if(v.currentTime>=e)finish();
+};
+
+v.onended=finish;
+
+await v.play();
+
+}catch(err){
+if(rec.state!=="inactive")rec.stop();
+else{
+exporting=false;
+$("export").disabled=false;
+}
+$("exportStatus").textContent="Export error: "+err.message;
+}
 };
 </script>
 </body>
